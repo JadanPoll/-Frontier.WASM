@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GPU simulation lab</title><style>
+*{box-sizing:border-box}body{font:15px system-ui,sans-serif;background:#f7f8fa;color:#18212e;margin:0}main{max-width:1060px;margin:auto;padding:18px}h1{font-size:23px;margin:0}p{color:#536070;line-height:1.5}small{color:#596675}button,select,input{font:inherit;padding:8px;border:1px solid #cbd3df;border-radius:7px;background:white;color:inherit}button{cursor:pointer}button:disabled,select:disabled,input:disabled{opacity:.45}button.primary{background:#165ad8;color:white;border-color:#165ad8}.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}.layout{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:12px}.panel{background:white;border:1px solid #dce1e8;border-radius:10px;padding:12px;min-width:0}canvas{display:block;width:100%;aspect-ratio:1;image-rendering:pixelated;background:#000}pre,textarea{font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}textarea{width:100%;height:145px;padding:8px;background:#fcfcfd;border:1px solid #cbd3df;border-radius:6px}#status{background:#eaf0ff;padding:10px;border-radius:8px}#gen{font-size:28px;font-weight:650}label{display:flex;gap:6px;align-items:center}input{width:100px}summary{cursor:pointer}@media(max-width:760px){main{padding:10px}.layout{grid-template-columns:1fr}}@media(pointer:coarse){input,select,button,textarea{font-size:16px}}</style></head><body><main>
+<h1>GPU simulation lab <small>v0.1.0</small></h1><p>One cyclic cellular automaton, four actual execution backends. Each cell advances to the next of 12 colors when at least two of its eight neighbors have that color. Edges wrap.</p>
+<div class="toolbar"><label>Backend <select id="backend"><option value="js">JavaScript</option><option value="wasm">C / WASM</option><option value="gl">WebGL2</option><option value="gpu">WebGPU</option></select></label><label>Grid <select id="size"><option>128</option><option selected>256</option><option>512</option><option>1024</option></select></label><label>Seed <input id="seed" type="number" value="42"></label><button id="reset">Reset</button></div>
+<div class="toolbar"><button class="primary" id="play">Play</button><button id="step">Step</button><label>Steps/frame <select id="batch"><option>1</option><option selected>4</option><option>16</option></select></label><button id="bench">Measure 32 steps</button><button id="test">Self-test all</button></div><div id="status" role="status">Initializing…</div>
+<div class="layout" style="margin-top:12px"><section class="panel"><canvas id="canvas" width="256" height="256"></canvas></section><section class="panel"><small>Generation</small><div id="gen">0</div><h3>Measured timings</h3><pre id="timing">—</pre><p>All backends display through the same CPU canvas. Compute + completion, readback and display are timed separately. GPU readback occurs once per batch, not per step.</p><h3>Correctness</h3><pre id="tests">Not yet tested</pre><small>Self-test compares complete states against JS at three generation boundaries, including edge wrapping. Unsupported backends report failure, never silently fall back.</small></section></div>
+<section class="panel" style="margin-top:12px"><details><summary>Actual C / GLSL / WGSL source</summary><pre id="code"></pre></details><div class="toolbar"><strong>Diagnostics</strong><button id="copy">Copy</button></div><textarea id="log" readonly></textarea></section></main><script>
+const C="// Integer cyclic cellular automaton; freestanding, no libc.\n#define MAX (1024 * 1024)\nstatic unsigned grids[2][MAX];\n__attribute__((export_name(\"ptr\"))) unsigned *ptr(unsigned bank) { return grids[bank & 1]; }\n__attribute__((export_name(\"step\"))) void step(unsigned n, unsigned bank) {\n  if (n < 1 || n > 1024) return;\n  unsigned *a=ptr(bank), *b=ptr(bank^1), m=n-1;\n  for(unsigned y=0;y<n;y++) for(unsigned x=0;x<n;x++) {\n    unsigned i=y*n+x,s=a[i],t=(s+1)%12,c=0;\n    for(int dy=-1;dy<=1;dy++) for(int dx=-1;dx<=1;dx++)\n      if(dx||dy) c+=a[((y+dy)&m)*n+((x+dx)&m)]==t;\n    b[i]=c>=2?t:s;\n  }\n}\n",WASM="AGFzbQEAAAABCwJgAX8Bf2ACf38AAwMCAAEEBQFwAQEBBQQBAIIBBgkBfwFBgIiEBAsHFwMGbWVtb3J5AgADcHRyAAAEc3RlcAABCvECAhEAIABBAXFBFnRBgIiAgABqC9wCARB/AkAgAEH/d2pBgHhJDQAgAEECdCECIABBf2ohAyABQQFxIgRBAXNBFnRBgIiAgABqIQVBACEBIARBFnRBgIiAgABqIgYhBwNAIAYgASADcSAAbEECdGohCCAGIAFBAWoiCSADcSAAbEECdGohCiAGIAFBf2ogA3EgAGxBAnRqIQsgBSEMIAchDUEAIQQDQCAMIA0oAgAiDkEBakEMcCIBIA4gASALIARBf2ogA3FBAnQiD2ooAgBGIAEgCyAEIANxQQJ0IhBqKAIARmogASALIARBAWoiBCADcUECdCIRaigCAEZqIAEgCCAPaigCAEZqIAEgCCARaigCAEZqIAEgCiAPaigCAEZqIAEgCiAQaigCAEZqIAEgCiARaigCAEZqQQFLGzYCACAMQQRqIQwgDUEEaiENIAAgBEcNAAsgBSACaiEFIAcgAmohByAJIQEgCSAARw0ACwsL",VS="#version 300 es\nvoid main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.0-1.0,0,1);}",FS="#version 300 es\nprecision highp float;\nprecision highp int;\nuniform sampler2D src;\nuniform int side;\nout vec4 color;\nint cell(ivec2 p){return int(round(texelFetch(src,p & ivec2(side-1),0).r*255.0));}\nvoid main(){\n ivec2 p=ivec2(gl_FragCoord.xy);\n int s=cell(p),t=(s+1)%12,c=0;\n for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++)\n   if(x!=0||y!=0)c+=int(cell(p+ivec2(x,y))==t);\n color=vec4(float(c>=2?t:s)/255.0,0,0,1);\n}",WGSL="@group(0) @binding(0) var<storage,read> src: array<u32>;\n@group(0) @binding(1) var<storage,read_write> dst: array<u32>;\n@group(0) @binding(2) var<uniform> side: u32;\nfn cell(p:vec2<i32>)->u32 {\n let q=vec2<u32>(p & vec2<i32>(i32(side)-1));\n return src[q.y*side+q.x];\n}\n@compute @workgroup_size(8,8)\nfn step(@builtin(global_invocation_id) gid: vec3<u32>){\n if(gid.x>=side||gid.y>=side){return;}\n let p=vec2<i32>(gid.xy);\n let s=cell(p);let t=(s+1u)%12u;\n var c=0u;\n for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){\n  if(x!=0||y!=0){c+=select(0u,1u,cell(p+vec2<i32>(x,y))==t);}\n }}\n dst[gid.y*side+gid.x]=select(s,t,c>=2u);\n}";
+(function app(){
+ const $=id=>document.getElementById(id),now=()=>performance.now();
+ const ctx=$("canvas").getContext("2d"), logbox=$("log");
+ const names={js:"JavaScript",wasm:"C / WASM",gl:"WebGL2",gpu:"WebGPU"};
+ let n=256,engine=null,backend="js",gen=0,busy=false,playing=false,raf=0;
+ const palette=Array.from({length:12},(_,i)=>{const h=i/2,r=k=>Math.round(255*Math.max(0,Math.min(1,Math.abs(((h+k)%6)-3)-1)));return [r(0),r(4),r(2)]});
+ function log(s){logbox.value=(logbox.value+"["+new Date().toLocaleTimeString()+"] "+s+"\n").slice(-32000);logbox.scrollTop=logbox.scrollHeight}
+ function status(s){$("status").textContent=s}
+ function initial(n,seed){let x=seed>>>0||1;return Uint32Array.from({length:n*n},()=>{x^=x<<13;x^=x>>>17;x^=x<<5;return (x>>>0)%12})}
+ function jsStep(a,b,n){let m=n-1;for(let y=0;y<n;y++)for(let x=0;x<n;x++){let i=y*n+x,s=a[i],t=(s+1)%12,c=0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)if(dx||dy)c+=+(a[((y+dy)&m)*n+((x+dx)&m)]===t);b[i]=c>=2?t:s}}
+ function js(n,a){a=a.slice();let b=new Uint32Array(a.length);return {step(k){while(k--){jsStep(a,b,n);[a,b]=[b,a]}},async finish(){},async read(){return a.slice()},dispose(){}}}
+ async function wasm(n,a){let {instance}=await WebAssembly.instantiate(Uint8Array.from(atob(WASM),c=>c.charCodeAt(0)));let e=instance.exports,bank=0;new Uint32Array(e.memory.buffer,e.ptr(0),n*n).set(a);return {step(k){while(k--){e.step(n,bank);bank^=1}},async finish(){},async read(){return new Uint32Array(e.memory.buffer,e.ptr(bank),n*n).slice()},dispose(){}}}
+ function gl(n,a){
+  let surface=document.createElement("canvas");surface.width=surface.height=n;
+  let g=surface.getContext("webgl2",{antialias:false,depth:false,stencil:false});
+  if(!g)throw Error("WebGL2 context unavailable");
+  let p,vao,tex=[],fbs=[],shaders=[],bank=0;
+  function check(){let x=g.getError();if(g.isContextLost()||x!==g.NO_ERROR)throw Error("WebGL2 lost/error "+x)}
+  function dispose(){for(let t of tex)g.deleteTexture(t);for(let f of fbs)g.deleteFramebuffer(f);for(let s of shaders)g.deleteShader(s);if(p)g.deleteProgram(p);if(vao)g.deleteVertexArray(vao);g.getExtension("WEBGL_lose_context")?.loseContext()}
+  try{
+   function shader(type,src){let s=g.createShader(type);shaders.push(s);g.shaderSource(s,src);g.compileShader(s);if(!g.getShaderParameter(s,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(s));return s}
+   p=g.createProgram();g.attachShader(p,shader(g.VERTEX_SHADER,VS));g.attachShader(p,shader(g.FRAGMENT_SHADER,FS));g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getProgramInfoLog(p));
+   g.useProgram(p);vao=g.createVertexArray();g.bindVertexArray(vao);g.uniform1i(g.getUniformLocation(p,"src"),0);g.uniform1i(g.getUniformLocation(p,"side"),n);g.disable(g.DITHER);g.disable(g.BLEND);g.viewport(0,0,n,n);g.activeTexture(g.TEXTURE0);
+   let rgba=new Uint8Array(n*n*4);for(let i=0;i<a.length;i++){rgba[4*i]=a[i];rgba[4*i+3]=255}
+   for(let i=0;i<2;i++){let t=g.createTexture();tex.push(t);g.bindTexture(g.TEXTURE_2D,t);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.NEAREST);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MAG_FILTER,g.NEAREST);g.texImage2D(g.TEXTURE_2D,0,g.RGBA8,n,n,0,g.RGBA,g.UNSIGNED_BYTE,i?null:rgba);let f=g.createFramebuffer();fbs.push(f);g.bindFramebuffer(g.FRAMEBUFFER,f);g.framebufferTexture2D(g.FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,t,0);if(g.checkFramebufferStatus(g.FRAMEBUFFER)!==g.FRAMEBUFFER_COMPLETE)throw Error("Framebuffer incomplete")}
+   check();
+   return {step(k){while(k--){g.bindTexture(g.TEXTURE_2D,tex[bank]);g.bindFramebuffer(g.FRAMEBUFFER,fbs[bank^1]);g.drawArrays(g.TRIANGLES,0,3);bank^=1}check()},async finish(){g.finish();check()},async read(){g.bindFramebuffer(g.FRAMEBUFFER,fbs[bank]);g.readPixels(0,0,n,n,g.RGBA,g.UNSIGNED_BYTE,rgba);check();return Uint32Array.from({length:n*n},(_,i)=>rgba[i*4])},dispose};
+  }catch(e){dispose();throw e}
+ }
+ async function gpu(n,a){
+  if(!isSecureContext||!navigator.gpu)throw Error("WebGPU requires a supported browser and secure context");
+  const adapter=await navigator.gpu.requestAdapter();if(!adapter)throw Error("No WebGPU adapter");
+  const d=await adapter.requestDevice(),size=n*n*4,bufs=[];let bank=0,lost="";
+  d.lost.then(i=>{lost=i.message||i.reason});d.addEventListener("uncapturederror",e=>{lost=e.error.message;log("GPU error: "+lost)});
+  function buf(size,usage){let b=d.createBuffer({size,usage});bufs.push(b);return b}
+  function dispose(){for(let b of bufs)b.destroy();d.destroy()}
+  function check(){if(lost)throw Error("WebGPU: "+lost)}
+  try{
+   const sm=d.createShaderModule({code:WGSL});let errors=(await sm.getCompilationInfo()).messages.filter(m=>m.type==="error");if(errors.length)throw Error(errors.map(m=>m.lineNum+": "+m.message).join("\n"));
+   const p=await d.createComputePipelineAsync({layout:"auto",compute:{module:sm,entryPoint:"step"}});
+   const u=buf(16,GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST),flags=GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST,arr=[buf(size,flags),buf(size,flags)],stage=buf(size,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ);
+   d.queue.writeBuffer(u,0,new Uint32Array([n,0,0,0]));d.queue.writeBuffer(arr[0],0,a);
+   const groups=arr.map((v,i)=>d.createBindGroup({layout:p.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:v}},{binding:1,resource:{buffer:arr[i^1]}},{binding:2,resource:{buffer:u}}]}));
+   return {step(k){check();let e=d.createCommandEncoder();while(k--){let pass=e.beginComputePass();pass.setPipeline(p);pass.setBindGroup(0,groups[bank]);pass.dispatchWorkgroups(Math.ceil(n/8),Math.ceil(n/8));pass.end();bank^=1}d.queue.submit([e.finish()])},async finish(){await d.queue.onSubmittedWorkDone();check()},async read(){check();let e=d.createCommandEncoder();e.copyBufferToBuffer(arr[bank],0,stage,0,size);d.queue.submit([e.finish()]);await stage.mapAsync(GPUMapMode.READ);try{return new Uint32Array(stage.getMappedRange()).slice()}finally{stage.unmap()}},dispose};
+  }catch(e){dispose();throw e}
+ }
+ const factories={js,wasm,gl,gpu};
+ function draw(a){let c=$("canvas");if(c.width!==n||c.height!==n)c.width=c.height=n;let im=ctx.createImageData(n,n);for(let i=0;i<a.length;i++){let rgb=palette[a[i]];if(!rgb)throw Error("Invalid state "+a[i]);let j=i*4;im.data[j]=rgb[0];im.data[j+1]=rgb[1];im.data[j+2]=rgb[2];im.data[j+3]=255}ctx.putImageData(im,0,0);$("gen").textContent=gen.toLocaleString()}
+ function controls(){for(let id of ["backend","size","seed","reset","step","bench","test"])$(id).disabled=busy||playing;$("step").disabled=busy||playing||!engine;$("bench").disabled=busy||playing||!engine;$("play").disabled=!engine||(busy&&!playing);$("play").textContent=playing?"Pause":"Play"}
+ function pause(){playing=false;cancelAnimationFrame(raf);controls()}
+ function fail(e){pause();status("ERROR · "+(e.message||e));log(e.stack||String(e))}
+ async function reset(){pause();busy=true;controls();try{if(engine)engine.dispose();engine=null;n=Number($("size").value);backend=$("backend").value;gen=0;let a=initial(n,Number($("seed").value));draw(a);status("Initializing "+names[backend]+"…");let t=now();engine=await factories[backend](n,a);await engine.finish();status(names[backend]+" ready · "+(now()-t).toFixed(1)+" ms initialization");log(names[backend]+" initialized "+n+"×"+n);$("timing").textContent="—"}catch(e){if(engine)engine.dispose();engine=null;fail(e)}finally{busy=false;controls()}}
+ async function advance(k){let t=now();engine.step(k);await engine.finish();let compute=now()-t;t=now();let a=await engine.read(),readback=now()-t;t=now();gen+=k;draw(a);let display=now()-t;$("timing").textContent=compute.toFixed(2)+" ms compute + wait · "+readback.toFixed(2)+" ms readback · "+display.toFixed(2)+" ms display";return {k,compute,readback,display}}
+ async function single(k){busy=true;controls();try{let r=await advance(k);status(names[backend]+" · "+k+" steps · "+(n*n*k/Math.max(r.compute,0.001)/1000).toFixed(2)+" M cell updates/s (compute + wait)");log(JSON.stringify({backend,n,...r}))}catch(e){fail(e)}finally{busy=false;controls()}}
+ async function frame(){if(!playing)return;busy=true;try{await advance(Number($("batch").value))}catch(e){fail(e)}finally{busy=false;controls()}if(playing)raf=requestAnimationFrame(frame)}
+ $("play").onclick=()=>{if(playing)return pause();playing=true;controls();raf=requestAnimationFrame(frame)};
+ $("step").onclick=()=>single(1);$("bench").onclick=()=>single(32);$("reset").onclick=reset;$("backend").onchange=reset;$("size").onchange=reset;
+ $("test").onclick=async()=>{busy=true;controls();let results=[];try{
+  for(let key of Object.keys(factories)){let b;try{for(let mode of [0,1]){
+   let size=mode?64:8,a=mode?initial(size,12345678):new Uint32Array(size*size);if(!mode){a[7]=1;a[56]=1}
+   let ref=js(size,a);b=await factories[key](size,a);
+   for(let k of [1,3,7]){ref.step(k);b.step(k);await b.finish();let expected=await ref.read(),actual=await b.read();let bad=expected.findIndex((v,i)=>v!==actual[i]);if(actual.length!==expected.length||bad>=0)throw Error("Mismatch at "+bad+": expected "+expected[bad]+", observed "+actual[bad]);if(!mode&&k===1&&actual[0]!==1)throw Error("Wraparound fixture failed")}
+   b.dispose();b=null;
+  }results.push(names[key]+": PASS");log(names[key]+": matched exact states at generations 1, 4, 11 on 2 fixtures")}
+  catch(e){results.push(names[key]+": NOT PASSED");log(names[key]+": "+(e.message||e))}finally{if(b)b.dispose()}}
+  $("tests").textContent=results.join("\n");status("Self-test complete — see backend results");
+ }finally{busy=false;controls()}};
+ $("copy").onclick=async()=>{try{await navigator.clipboard.writeText(logbox.value);status("Diagnostics copied")}catch{logbox.focus();logbox.select()}};
+ $("code").textContent="C kernel\n"+C+"\nWebGL2 fragment shader\n"+FS+"\nWebGPU compute shader\n"+WGSL;
+ log("v0.1.0 · "+navigator.userAgent);log("secure context "+isSecureContext+" · WebGPU API "+!!navigator.gpu+" · no automatic fallback");
+ reset();
+})();
+</script></body></html>

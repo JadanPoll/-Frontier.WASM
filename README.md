@@ -1,5 +1,9 @@
 # Frontier.WASM
 
+## GPU simulation laboratory
+
+[Open WebGL2 / WebGPU / WASM lab](https://raw.githack.com/JadanPoll/-Frontier.WASM/refs/heads/main/Graphics/Simulation.html) · [Research and evidence](Graphics/Research.md). The same evolving cellular automaton runs in four explicit backends with exact state tests and separated compute/readback/display timings. No automatic fallback.
+
 ## C → WebAssembly → browser
 
 [Open the browser playground](https://raw.githack.com/JadanPoll/-Frontier.WASM/refs/heads/main/index.html) (external HTML preview; GitHub Pages is not enabled). Alternatively serve this repository with any static HTTP server, e.g. `python3 -m http.server 8000`, then open `http://localhost:8000/`. No backend compiler, npm install, build step or source upload is required. First compile fetches the pinned compiler assets from jsDelivr.

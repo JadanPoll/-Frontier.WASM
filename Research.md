@@ -40,3 +40,28 @@ Compile one parser to Wasm and native code, inspect emitted WAT, run identical i
 ## 4. How to extend this research
 
 Start from existing functioning implementations and concrete phenomena. Follow [Operational2](https://github.com/JadanPoll/FKEN.REA_CaseStudies/blob/main/Operational2.md), [Operational2B](https://github.com/JadanPoll/FKEN.REA_CaseStudies/blob/main/Operational2B.md) and [Operation2Bminor](https://github.com/JadanPoll/FKEN.REA_CaseStudies/blob/main/Operation2Bminor.md). Record evidence, assumptions, failed alternatives and reproducible artifacts. Questions should be recognizable as belonging to this project, non-obvious and curiosity-generating; do not turn the survey into a generic topic inventory. No experiments have been executed as part of this initial survey.
+
+## 5. Graphics and GPU computation
+
+[Runnable simulation laboratory](Graphics/Simulation.html) · [mechanism, research and evidence](Graphics/Research.md). Compare JavaScript, C/WASM, WebGL2 fragment-based computation and WebGPU compute on identical inputs. Keep the existing browser C compiler as its own experiment.
+
+### Discover the competence landscape through interview questions
+
+Interview banks, practitioner interview reports, course projects and engineering job requirements reveal which capabilities matter in practice. Use them as retrieval directions, not a rote curriculum or proof of employer expectations. Cross-check against source code, specifications, runnable examples and actual failure cases. Transform question → underlying capability → nontrivial applied project with observable success/failure. Reject trivia and generic questions that fail Operational2's domain recognizability, intellectual tension and curiosity payload tests.
+
+| Entry point | Project-generating territory |
+|---|---|
+| [Graphics interview questions](https://github.com/CanReader/graphics-interview-questions) | Pipeline stages, coordinate systems, shading, memory, profiling, render architecture. |
+| [Practitioner graphics interview report](https://erkaman.github.io/posts/junior_graphics_programmer_interview.html) | Graphics mathematics, performance, implementing a software rasterizer. |
+| [WebGL2/GLSL primer](https://github.com/GregStanton/webgl2-glsl-primer) | Question-driven shader and pipeline experiments. |
+| [Official WebGPU samples](https://webgpu.github.io/webgpu-samples/) · [Game of Life codelab](https://codelabs.developers.google.com/your-first-webgpu-app) | Actual compute and rendering, ping-pong state, workgroup dispatch. |
+| [WebGPU Fundamentals](https://webgpufundamentals.org/webgpu/lessons/) · [Three.js examples](https://threejs.org/examples/) | Raw API versus abstraction, pipelines, lighting, geometry, GPU resources. |
+
+| Capability | Applied question |
+|---|---|
+| Memory ownership and synchronization | Can a million-cell simulation evolve and render without reading its state back to the CPU? |
+| Fragment vs compute execution | How can WebGL implement a stencil computation without compute shaders, and what makes WebGPU's buffer model different? |
+| Rendering pipeline | Can a software rasterizer written in C/WASM match a small WebGL renderer on clipping, depth and interpolation? |
+| Draw-call overhead | Can a scene containing 100,000 moving objects be rendered without one draw call per object? |
+| Numerical and memory performance | Does a WASM SIMD or GPU kernel win after including upload, completion and readback, rather than timing only arithmetic? |
+| Three.js abstraction | Which resource lifetimes, passes and draw calls are hidden by a Three.js scene, and when does accessing the lower-level API matter? |
