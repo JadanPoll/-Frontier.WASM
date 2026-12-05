@@ -2,7 +2,7 @@
 
 ## C → WebAssembly → browser
 
-[Open the browser playground](https://raw.githack.com/JadanPoll/-Frontier.WASM/main/index.html) (external HTML preview; GitHub Pages is not enabled). Alternatively serve this repository with any static HTTP server, e.g. `python3 -m http.server 8000`, then open `http://localhost:8000/`. No backend compiler, npm install, build step or source upload is required. First compile fetches the pinned compiler assets from jsDelivr.
+[Open the browser playground](https://raw.githubusercontent.com/JadanPoll/-Frontier.WASM/refs/heads/main/index.html) (external HTML preview; GitHub Pages is not enabled). Alternatively serve this repository with any static HTTP server, e.g. `python3 -m http.server 8000`, then open `http://localhost:8000/`. No backend compiler, npm install, build step or source upload is required. First compile fetches the pinned compiler assets from jsDelivr.
 
 [Research landscape](Research.md) · [Single-file implementation](index.html)
 
