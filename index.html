@@ -61,12 +61,12 @@ function workerMain(){
     return {binary,module,imports,exports,compileMs:Math.round(performance.now()-start)};
   }
   async function execute(a,n,bias){
-    const start=performance.now(), trace=[],reads=[];
+    const start=performance.now(), trace=[],reads=[],hookTrace=[];
     let events=0;
     function budget(){if(++events>4096)throw Error("Host hook budget exceeded (4096 calls)");}
     const instance=await WebAssembly.instantiate(a.module,{host:{
-      read(i){budget();const value=(bias+i)|0;if(reads.length<64)reads.push({i,value});return value},
-      emit(i,value){budget();if(trace.length<64)trace.push({i,value})}
+      read(i){budget();const value=(bias+i)|0;if(reads.length<64)reads.push({i,value});if(hookTrace.length<128)hookTrace.push("read("+i+") → "+value);return value},
+      emit(i,value){budget();if(trace.length<64)trace.push({i,value});if(hookTrace.length<128)hookTrace.push("emit("+i+", "+value+")")}
     }});
     const result=instance.exports.run(n);
     let memory=null;
@@ -77,7 +77,7 @@ function workerMain(){
       const view=new DataView(e.memory.buffer,ptr,len*4);
       memory={ptr,values:Array.from({length:len},(_,i)=>view.getInt32(i*4,true))};
     }
-    return {result,reads,trace,memory,runMs:Math.round((performance.now()-start)*100)/100,hookCalls:events};
+    return {result,reads,trace,hookTrace,memory,runMs:Math.round((performance.now()-start)*100)/100,hookCalls:events};
   }
   function assert(condition,label){if(!condition)throw Error("Self-test failed: "+label);log("PASS · "+label);}
   self.onmessage=async({data:m})=>{
@@ -112,7 +112,7 @@ function workerMain(){
 function uiMain(){
   const $=id=>document.getElementById(id);
   const source=$("source"),logBox=$("log"),status=$("status");
-  let worker=null,busy=false,compiledSource=null,artifact=null,timer=null,action="";
+  let worker=null,busy=false,compiledSource=null,artifact=null,timer=null;
   const MAX_LOG=36000;
   function log(text){logBox.value=(logBox.value+"["+new Date().toLocaleTimeString()+"] "+text+"\n").slice(-MAX_LOG);logBox.scrollTop=logBox.scrollHeight}
   function controls(){
@@ -135,7 +135,7 @@ function uiMain(){
   }
   function renderResult(d){
     $("result").textContent=String(d.result);
-    $("trace").textContent=[...d.trace.map((v,i)=>"read("+v.i+") → "+(d.reads[i]?.value??"?")+"     emit("+v.i+", "+v.value+")")].join("\n")||"(no emit calls)";
+    $("trace").textContent=[...d.hookTrace].join("\n")||"(no hook calls)";
     $("memory").textContent=d.memory?"@"+d.memory.ptr+" : ["+d.memory.values.join(", ")+"]":"(no exported buffer)";
     log("run() = "+String(d.result)+" · "+d.runMs+" ms · "+d.hookCalls+" hook calls");
   }
@@ -154,7 +154,7 @@ function uiMain(){
           artifact=d.bytes;
           $("abi").textContent=d.bytes.byteLength+" bytes · "+d.compileMs+" ms\nImports: "+(d.imports.map(x=>x.module+"."+x.name).join(", ")||"(none)")+"\nExports: "+d.exports.map(x=>x.name+" ["+x.kind+"]").join(", ");
           log("Compiled artifact received; native browser Wasm execution follows.");controls();break;
-        case "result":renderResult(d);finish("Executed locally · "+d.runMs+" ms");break;
+        case "result":renderResult(d);finish("Executed locally · "+d.runMs+" ms"+(source.value!==compiledSource?" · editor changed; recompile to apply":""));break;
         case "tested":log(d.text);finish(d.text);break;
         case "error":log("ERROR · "+d.message);finish("Failed — see diagnostics");break;
       }
@@ -168,7 +168,7 @@ function uiMain(){
     const n=Number($("n").value),bias=Number($("bias").value);
     if(!Number.isInteger(n)||n<0||n>64||!Number.isInteger(bias)||Math.abs(bias)>1000){status.textContent="Use integer n = 0–64 and bias = −1000–1000.";return}
     if(type==="run"&&(!artifact||compiledSource!==source.value))return;
-    action=type;busy=true;
+    busy=true;
     if(type==="build"){artifact=null;compiledSource=source.value;$("abi").textContent="Building…";$("result").textContent="—";$("trace").textContent="";$("memory").textContent="—"}
     if(type==="run"){$("result").textContent="—";$("trace").textContent="";$("memory").textContent="—"}
     status.textContent=type==="test"?"Running compiler and execution checks…":type==="run"?"Running…":"Starting compiler…";controls();
