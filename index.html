@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Frontier WASM · C Playground</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7f9;color:#18212e;font:15px system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:20px}h1{font-size:24px;margin:0 0 5px}h2{font-size:15px;margin:16px 0 6px}p{margin:6px 0 14px;color:#536070}small{color:#657080}button,input,textarea{font:inherit}button{border:1px solid #cbd2dc;border-radius:7px;background:white;padding:10px 13px;color:#18212e;cursor:pointer}button.primary{background:#155eef;color:white;border-color:#155eef}button:disabled{opacity:.43;cursor:default}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #155eef;outline-offset:2px}.toolbar{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin:12px 0}.layout{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:14px}.panel{background:white;border:1px solid #dce1e8;border-radius:10px;padding:12px;min-width:0}.mono,textarea,pre{font:13px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}textarea{width:100%;resize:vertical;display:block;border:1px solid #dce1e8;background:#fcfcfd;color:#18212e;border-radius:6px;padding:10px}#source{height:480px;min-height:260px}#log{height:160px}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0;max-height:240px;overflow:auto}input{width:95px;border:1px solid #ccd3df;border-radius:6px;padding:7px}label{display:flex;align-items:center;gap:6px}#status{padding:10px 12px;background:#edf2ff;border-radius:7px;overflow-wrap:anywhere}#result{font-size:38px;font-weight:650;letter-spacing:-1px}.subtle{font-size:12px;color:#657080}.top{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}@media(max-width:760px){main{padding:12px}.layout{grid-template-columns:1fr}#source{height:350px}}@media(pointer:coarse){textarea,input,button{font-size:16px}}
+</style></head><body><main>
+<div class="top"><h1>C → WASM → browser</h1><small>v0.1.0 · Clang 21.1.4-3</small></div>
+<p>Real Clang and LLD running in a browser worker. Edit C, compile, call its exports and observe its JavaScript imports and memory. No compilation server.</p>
+<div class="toolbar"><button id="build" class="primary">Compile &amp; run</button><button id="run">Run again</button><button id="stop">Stop / reset</button><button id="test">Self-test</button><button id="download">Download .wasm</button></div>
+<div id="status" role="status">Ready — first build downloads the compiler.</div>
+<div class="layout" style="margin-top:14px">
+<section class="panel"><div class="top"><strong>C source</strong><button id="restore" style="margin-left:auto;padding:5px 8px">Restore example</button></div><textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="C source"></textarea><p class="subtle">Freestanding C17. Export run(int n). Optional host.read / host.emit imports and buffer_ptr / buffer_len exports. No libc or WASI in this first demonstration.</p></section>
+<section class="panel"><strong>Live JavaScript ↔ WASM boundary</strong><div class="toolbar"><label>n <input id="n" type="number" min="0" max="64" step="1" value="4"></label><label>bias <input id="bias" type="number" min="-1000" max="1000" step="1" value="3"></label></div>
+<small>JS host.read(i) returns bias + i. C host.emit(i,value) reports each intermediate result.</small><h2>Return value</h2><div id="result">—</div>
+<h2>Hook trace</h2><pre id="trace"></pre><h2>Read C array directly from Wasm memory</h2><pre id="memory">—</pre><h2>Actual compiled module</h2><pre id="abi">No active module</pre>
+<p class="subtle">Change bias or n, then Run again (no recompilation). Change x * x to x * 3 and Compile &amp; run. Expected default results: 86 → 54.</p></section></div>
+<section class="panel" style="margin-top:14px"><div class="top"><strong>Diagnostics</strong><button id="copy" style="margin-left:auto;padding:5px 8px">Copy</button></div><textarea id="log" readonly aria-label="Diagnostics"></textarea></section>
+</main><script>
+const defaultSource="// C -> Wasm -> JavaScript hooks -> shared linear memory\n__attribute__((import_module(\"host\"), import_name(\"read\")))\nextern int host_read(int i);\n\n__attribute__((import_module(\"host\"), import_name(\"emit\")))\nextern void host_emit(int i, int value);\n\nstatic int samples[64];\nstatic int count;\n\n__attribute__((export_name(\"buffer_ptr\")))\nint *buffer_ptr(void) { return samples; }\n\n__attribute__((export_name(\"buffer_len\")))\nint buffer_len(void) { return count; }\n\n__attribute__((export_name(\"run\")))\nint run(int n) {\n  int total = 0;\n  count = 0;\n  for (int i = 0; i < n && i < 64; ++i) {\n    int x = host_read(i);\n    total += x * x; // Change this to x * 3, then compile again.\n    samples[count++] = total;\n    host_emit(i, total);\n  }\n  return total;\n}\n";
+function workerMain(){
+  const compilerURL="https://cdn.jsdelivr.net/npm/@yowasp/clang@21.1.4-3/gen/bundle.js";
+  let compiler,artifact;
+  const send=(type,fields={})=>self.postMessage({type,...fields});
+  const log=text=>send("log",{text});
+  const flags=["--target=wasm32","-std=c17","-O2","-ffreestanding","-nostdlib","-Wall","-Wextra","-Wl,--no-entry","-Wl,--export-memory","-Wl,--max-memory=16777216","input.c","-o","output.wasm"];
+  async function compile(source){
+    const start=performance.now();
+    if(!compiler){
+      send("phase",{text:"Loading pinned Clang/LLD…"});
+      log("Compiler: "+compilerURL);
+      const pkg=await import(compilerURL);
+      if(typeof pkg.commands?.clang!=="function")throw Error("Pinned toolchain does not expose commands.clang");
+      compiler=pkg.commands.clang;
+      log("Compiler JS module loaded. First compilation may fetch large Wasm assets.");
+    }
+    send("phase",{text:"Compiling C and linking Wasm locally…"});
+    log("$ clang "+flags.join(" "));
+    let diagnostics="";
+    const decoders=[new TextDecoder(),new TextDecoder()];
+    const output=k=>chunk=>{
+      if(!chunk)return;
+      const text=typeof chunk==="string"?chunk:decoders[k].decode(chunk,{stream:true});
+      diagnostics=(diagnostics+text).slice(-24000);
+      if(text.trim())log(text.trimEnd());
+    };
+    let files;
+    try {
+      files=await compiler(flags,{"input.c":source},{stdout:output(0),stderr:output(1),decodeASCII:false});
+    } catch(e) {
+      throw Error("Clang/LLD failed: "+(e.message||String(e))+(diagnostics?"\n"+diagnostics.slice(-3000):""));
+    }
+    for(const d of decoders){const tail=d.decode();if(tail)log(tail)}
+    const bytes=files?.["output.wasm"];
+    if(!bytes||!bytes.byteLength)throw Error("Compiler produced no output.wasm.\n"+diagnostics.slice(-3000));
+    const binary=bytes instanceof Uint8Array?bytes.slice():new Uint8Array(bytes);
+    if(!WebAssembly.validate(binary))throw Error("Compiler output is not a valid Wasm module");
+    const module=await WebAssembly.compile(binary);
+    const imports=WebAssembly.Module.imports(module),exports=WebAssembly.Module.exports(module);
+    if(!exports.some(x=>x.name==="run"&&x.kind==="function"))throw Error("Export a function named run using export_name(\"run\").");
+    for(const i of imports)if(i.kind!=="function"||i.module!=="host"||!["read","emit"].includes(i.name))throw Error("Unsupported import: "+i.module+"."+i.name+" ("+i.kind+")");
+    log("Wasm validated: "+binary.byteLength+" bytes · "+Math.round(performance.now()-start)+" ms");
+    return {binary,module,imports,exports,compileMs:Math.round(performance.now()-start)};
+  }
+  async function execute(a,n,bias){
+    const start=performance.now(), trace=[],reads=[];
+    let events=0;
+    function budget(){if(++events>4096)throw Error("Host hook budget exceeded (4096 calls)");}
+    const instance=await WebAssembly.instantiate(a.module,{host:{
+      read(i){budget();const value=(bias+i)|0;if(reads.length<64)reads.push({i,value});return value},
+      emit(i,value){budget();if(trace.length<64)trace.push({i,value})}
+    }});
+    const result=instance.exports.run(n);
+    let memory=null;
+    const e=instance.exports;
+    if(typeof e.buffer_ptr==="function"&&typeof e.buffer_len==="function"&&e.memory instanceof WebAssembly.Memory){
+      const ptr=e.buffer_ptr()>>>0,len=e.buffer_len()>>>0;
+      if(ptr%4||len>64||ptr+4*len>e.memory.buffer.byteLength)throw Error("Invalid buffer_ptr/buffer_len (expected aligned int32 array, max 64 elements)");
+      const view=new DataView(e.memory.buffer,ptr,len*4);
+      memory={ptr,values:Array.from({length:len},(_,i)=>view.getInt32(i*4,true))};
+    }
+    return {result,reads,trace,memory,runMs:Math.round((performance.now()-start)*100)/100,hookCalls:events};
+  }
+  function assert(condition,label){if(!condition)throw Error("Self-test failed: "+label);log("PASS · "+label);}
+  self.onmessage=async({data:m})=>{
+    try{
+      if(m.type==="build"){
+        artifact=undefined;
+        artifact=await compile(m.source);
+        send("built",{bytes:artifact.binary,imports:artifact.imports,exports:artifact.exports,compileMs:artifact.compileMs});
+        send("phase",{text:"Executing Wasm…",running:true});
+        send("result",await execute(artifact,m.n,m.bias));
+      }else if(m.type==="run"){
+        if(!artifact)throw Error("No compiled artifact in this worker.");
+        send("phase",{text:"Executing existing Wasm…",running:true});
+        send("result",await execute(artifact,m.n,m.bias));
+      }else if(m.type==="test"){
+        const a=await compile(m.sample);
+        const x=await execute(a,4,3);
+        assert(x.result===86&&JSON.stringify(x.trace.map(t=>t.value))==="[9,25,50,86]"&&JSON.stringify(x.memory?.values)==="[9,25,50,86]"&&JSON.stringify(x.reads.map(t=>t.value))==="[3,4,5,6]","C compilation, both imported hooks, return value and linear memory agree");
+        const y=await execute(a,3,1);
+        assert(y.result===14&&y.trace.length===3,"same compiled module accepts new host input without recompiling");
+        const b=await compile(m.sample.replace("total += x * x;","total += x * 3;"));
+        const z=await execute(b,4,3);
+        assert(z.result===54&&z.trace.at(-1)?.value===54&&z.memory?.values.at(-1)===54,"edited source changes real Wasm behavior");
+        let failed=false;
+        try{await compile("int broken( {");}catch(e){failed=true;log("Expected compiler error: "+e.message.slice(0,500))}
+        assert(failed,"invalid C is rejected by Clang");
+        send("tested",{text:"4/4 checks passed"});
+      }else throw Error("Unknown worker request");
+    }catch(e){send("error",{message:e.message||String(e)})}
+  };
+}
+function uiMain(){
+  const $=id=>document.getElementById(id);
+  const source=$("source"),logBox=$("log"),status=$("status");
+  let worker=null,busy=false,compiledSource=null,artifact=null,timer=null,action="";
+  const MAX_LOG=36000;
+  function log(text){logBox.value=(logBox.value+"["+new Date().toLocaleTimeString()+"] "+text+"\n").slice(-MAX_LOG);logBox.scrollTop=logBox.scrollHeight}
+  function controls(){
+    $("build").disabled=busy;
+    $("run").disabled=busy||!artifact||source.value!==compiledSource;
+    $("test").disabled=busy;
+    $("stop").disabled=!worker;
+    $("download").disabled=!artifact;
+    $("restore").disabled=busy;
+    $("n").disabled=busy;$("bias").disabled=busy;
+  }
+  function deadline(ms,label){clearTimeout(timer);timer=setTimeout(()=>stop(label+" timed out; worker terminated."),ms)}
+  function finish(text){clearTimeout(timer);busy=false;status.textContent=text;controls()}
+  function stop(reason="Worker stopped. Compile again to resume."){
+    clearTimeout(timer);
+    if(worker)worker.terminate();worker=null;
+    busy=false;artifact=null;compiledSource=null;
+    $("abi").textContent="No active module";$("result").textContent="—";$("trace").textContent="";$("memory").textContent="—";
+    log(reason);status.textContent=reason;controls();
+  }
+  function renderResult(d){
+    $("result").textContent=String(d.result);
+    $("trace").textContent=[...d.trace.map((v,i)=>"read("+v.i+") → "+(d.reads[i]?.value??"?")+"     emit("+v.i+", "+v.value+")")].join("\n")||"(no emit calls)";
+    $("memory").textContent=d.memory?"@"+d.memory.ptr+" : ["+d.memory.values.join(", ")+"]":"(no exported buffer)";
+    log("run() = "+String(d.result)+" · "+d.runMs+" ms · "+d.hookCalls+" hook calls");
+  }
+  function ensureWorker(){
+    if(worker)return worker;
+    const url=URL.createObjectURL(new Blob(["("+workerMain.toString()+")();"],{type:"text/javascript"}));
+    let w;
+    try{w=new Worker(url,{type:"module"})}finally{URL.revokeObjectURL(url)}
+    worker=w;
+    w.onmessage=({data:d})=>{
+      if(worker!==w)return;
+      switch(d.type){
+        case "log": log(d.text);break;
+        case "phase":status.textContent=d.text;if(d.running)deadline(5000,"Execution");break;
+        case "built":
+          artifact=d.bytes;
+          $("abi").textContent=d.bytes.byteLength+" bytes · "+d.compileMs+" ms\nImports: "+(d.imports.map(x=>x.module+"."+x.name).join(", ")||"(none)")+"\nExports: "+d.exports.map(x=>x.name+" ["+x.kind+"]").join(", ");
+          log("Compiled artifact received; native browser Wasm execution follows.");controls();break;
+        case "result":renderResult(d);finish("Executed locally · "+d.runMs+" ms");break;
+        case "tested":log(d.text);finish(d.text);break;
+        case "error":log("ERROR · "+d.message);finish("Failed — see diagnostics");break;
+      }
+    };
+    w.onerror=e=>{if(worker===w)stop("Worker error: "+(e.message||"see browser console"))};
+    w.onmessageerror=()=>{if(worker===w)stop("Worker message could not be decoded")};
+    return w;
+  }
+  function start(type){
+    if(busy)return;
+    const n=Number($("n").value),bias=Number($("bias").value);
+    if(!Number.isInteger(n)||n<0||n>64||!Number.isInteger(bias)||Math.abs(bias)>1000){status.textContent="Use integer n = 0–64 and bias = −1000–1000.";return}
+    if(type==="run"&&(!artifact||compiledSource!==source.value))return;
+    action=type;busy=true;
+    if(type==="build"){artifact=null;compiledSource=source.value;$("abi").textContent="Building…";$("result").textContent="—";$("trace").textContent="";$("memory").textContent="—"}
+    if(type==="run"){$("result").textContent="—";$("trace").textContent="";$("memory").textContent="—"}
+    status.textContent=type==="test"?"Running compiler and execution checks…":type==="run"?"Running…":"Starting compiler…";controls();
+    try{
+      const w=ensureWorker();controls();
+      deadline(type==="run"?5000:240000,type==="run"?"Execution":"Build/self-test");
+      w.postMessage({type,source:source.value,sample:defaultSource,n,bias});
+    }catch(e){stop("Could not start worker: "+e.message)}
+  }
+  source.value=defaultSource;
+  source.oninput=()=>{if(!busy&&artifact&&source.value!==compiledSource)status.textContent="Source edited — compile to apply changes.";controls()};
+  $("build").onclick=()=>start("build");
+  $("run").onclick=()=>start("run");
+  $("test").onclick=()=>start("test");
+  $("stop").onclick=()=>stop();
+  $("restore").onclick=()=>{source.value=defaultSource;source.oninput()};
+  $("download").onclick=()=>{
+    if(!artifact)return;
+    const u=URL.createObjectURL(new Blob([artifact],{type:"application/wasm"}));
+    const a=document.createElement("a");a.href=u;a.download="output.wasm";a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);
+  };
+  $("copy").onclick=async()=>{try{await navigator.clipboard.writeText(logBox.value);status.textContent="Diagnostics copied"}catch{logBox.focus();logBox.select();status.textContent="Diagnostics selected — copy using the browser."}};
+  log("v0.1.0 · browser: "+navigator.userAgent);
+  log("No source upload; compiler assets are downloaded from jsDelivr. Compiler cold start can be large.");
+  controls();
+}
+uiMain();
+</script></body></html>

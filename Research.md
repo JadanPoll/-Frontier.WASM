@@ -1,6 +1,6 @@
 # WebAssembly as a portable execution substrate — research landscape
 
-Initial survey, 2026-12-04. Empty repository; provisional scope: Wasm execution, compilation, sandboxing and component composition, including browser and standalone runtimes.
+Initial survey, 2026-12-04. Scope: Wasm execution, compilation, sandboxing and component composition, including browser and standalone runtimes.
 
 ## 1. Research, working implementations and knowledge ecosystems
 
@@ -28,6 +28,12 @@ These are research entry points, not claims that every implementation has been i
 | Systems | Can a small Wasm runtime execute a useful application on a constrained embedded target? |
 
 ## 3. First discriminating experiment
+
+### Browser C compiler and hook playground
+
+[Runnable source](index.html) · [Demonstration instructions and evidence](README.md). First establish that edited C compiles in a browser worker using real Clang/LLD, produces valid Wasm, and invokes explicit JS hooks while exposing linear memory. Compare changed source with changed runtime inputs to distinguish compilation from execution. The playground includes a real compiler self-test. Browser/CDN execution is not yet verified in this environment.
+
+### Subsequent experiment
 
 Compile one parser to Wasm and native code, inspect emitted WAT, run identical inputs in two runtimes and test invalid memory access and host import failures. Compare startup, boundary calls and throughput separately.
 
